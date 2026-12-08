@@ -1,0 +1,40 @@
+# Start everything:   cp .env.example .env && docker compose up --build
+# Reset the database: docker compose down -v   (the sample data is reloaded on next start)
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Copy .env.example to .env first}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env first}
+      POSTGRES_DB: ${POSTGRES_DB:?Copy .env.example to .env first}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Files here run once, in name order, the first time the database is created.
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./sample_data.sql:/docker-entrypoint-initdb.d/02-sample-data.sql:ro
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"   # localhost only, for psql and the tests
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    build: .
+    environment:
+      POSTGRES_HOST: db          # the service name above, not localhost
+      POSTGRES_PORT: "5432"      # the port inside the Docker network
+      POSTGRES_USER: ${POSTGRES_USER:?Copy .env.example to .env first}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env first}
+      POSTGRES_DB: ${POSTGRES_DB:?Copy .env.example to .env first}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy   # wait until Postgres has loaded schema + data
+    restart: unless-stopped
+
+volumes:
+  pgdata:

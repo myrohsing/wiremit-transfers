@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Wiremit Transfers</title>
+  <meta name="description" content="Send US dollars to saved recipients and follow every transfer.">
+  <meta name="theme-color" content="#082A21">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23082A21'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23C9A24B' stroke-width='1.4'/%3E%3Ccircle cx='16' cy='16' r='5' fill='none' stroke='%23E9EFE7' stroke-width='1.2'/%3E%3C/svg%3E">
+  <link rel="preload" href="/static/fonts/bodoni-moda.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main class="stage">
+
+    <!-- The plate: where a transfer is written. -->
+    <section class="plate" aria-labelledby="send-heading">
+      <svg class="rosette is-drawing" id="rosette" viewBox="-500 -500 1000 1000" aria-hidden="true" focusable="false">
+        <g id="rosette-a" class="set-a"></g>
+        <g id="rosette-b" class="set-b"></g>
+      </svg>
+
+      <div class="plate-inner">
+        <header class="brand">
+          <span class="wordmark">Wiremit</span>
+          <a class="docs-link" href="/docs">API docs</a>
+        </header>
+
+        <form id="send-form" class="send" novalidate autocomplete="off">
+          <h1 id="send-heading" class="sr-only">Send money</h1>
+
+          <div class="parties">
+            <label class="field">
+              <span class="field-name">Sending as</span>
+              <select id="customer" required></select>
+            </label>
+            <label class="field">
+              <span class="field-name">Sending to</span>
+              <select id="recipient" required></select>
+            </label>
+          </div>
+
+          <div class="amount-block">
+            <label class="field-name" for="amount">Amount in US dollars</label>
+            <div class="amount-line">
+              <span class="currency" aria-hidden="true">$</span>
+              <input id="amount" type="text" inputmode="decimal" spellcheck="false"
+                     value="100" aria-describedby="amount-hint">
+            </div>
+            <p id="amount-hint" class="hint">Between $10.00 and $1,000.00</p>
+          </div>
+
+          <dl class="receipt" aria-label="Cost of this transfer">
+            <div class="line">
+              <dt>Recipient gets</dt>
+              <dd id="q-amount">$100.00</dd>
+            </div>
+            <div class="line">
+              <dt>Wiremit fee <small>3%, at least $2.00</small></dt>
+              <dd id="q-fee">$3.00</dd>
+            </div>
+            <div class="line total">
+              <dt>You pay</dt>
+              <dd id="q-total">$103.00</dd>
+            </div>
+          </dl>
+
+          <button id="send" class="send-button" type="submit">Send $100.00</button>
+          <p id="form-message" class="message" role="status" aria-live="polite"></p>
+        </form>
+
+        <footer class="plate-foot">
+          <span id="health" class="health" data-state="checking">Checking the database</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- The ledger: every transfer for the chosen customer. -->
+    <section class="ledger" aria-labelledby="ledger-heading">
+      <header class="ledger-head">
+        <h2 id="ledger-heading">Transfers</h2>
+        <p id="ledger-for" class="ledger-for"></p>
+      </header>
+
+      <div class="filters" role="group" aria-label="Show transfers with status">
+        <button type="button" data-status="ALL" aria-pressed="true">All</button>
+        <button type="button" data-status="PENDING" aria-pressed="false">Pending</button>
+        <button type="button" data-status="PAID" aria-pressed="false">Paid</button>
+        <button type="button" data-status="FAILED" aria-pressed="false">Failed</button>
+        <button type="button" data-status="CANCELLED" aria-pressed="false">Cancelled</button>
+      </div>
+
+      <p id="ledger-message" class="ledger-message" role="status" aria-live="polite"></p>
+      <ul id="transfers" class="rows"></ul>
+      <p id="empty" class="empty" hidden></p>
+    </section>
+
+  </main>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

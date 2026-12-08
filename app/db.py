@@ -1,0 +1,119 @@
+"""Connection pool and SQL for the transfers service.
+
+All SQL lives here so the HTTP layer stays thin. Every query is parameterised
+(never string-formatted with user input).
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+
+Row = dict[str, Any]
+
+TRANSFER_COLUMNS = "id, customer_id, recipient_id, amount, fee, total, status, created_at"
+STATUSES = ("PENDING", "PAID", "FAILED", "CANCELLED")
+
+
+def create_pool(conninfo: str) -> ConnectionPool:
+    """Create (but do not open) a pool. Rows come back as dicts."""
+    return ConnectionPool(
+        conninfo,
+        min_size=1,
+        max_size=10,
+        timeout=5,
+        kwargs={"row_factory": dict_row},
+        open=False,
+    )
+
+
+def check_connection(conn: psycopg.Connection) -> None:
+    conn.execute("SELECT 1")
+
+
+def customer_exists(conn: psycopg.Connection, customer_id: int) -> bool:
+    row = conn.execute("SELECT 1 FROM customers WHERE id = %s", (customer_id,)).fetchone()
+    return row is not None
+
+
+def insert_transfer(
+    conn: psycopg.Connection,
+    customer_id: int,
+    recipient_id: int,
+    amount: Decimal,
+    fee: Decimal,
+    total: Decimal,
+) -> Row | None:
+    """Insert a PENDING transfer if the recipient belongs to the customer.
+
+    One atomic statement: the ownership check and the insert cannot be separated
+    by a concurrent change. Returns None when no such (recipient, customer) pair
+    exists. The composite foreign key in schema.sql is the second line of defence.
+    """
+    return conn.execute(
+        f"""
+        INSERT INTO transfers (customer_id, recipient_id, amount, fee, total, status)
+        SELECT r.customer_id, r.id, %s::numeric, %s::numeric, %s::numeric, 'PENDING'
+        FROM recipients r
+        WHERE r.id = %s AND r.customer_id = %s
+        RETURNING {TRANSFER_COLUMNS}
+        """,
+        (amount, fee, total, recipient_id, customer_id),
+    ).fetchone()
+
+
+def get_transfer(conn: psycopg.Connection, transfer_id: int) -> Row | None:
+    return conn.execute(
+        f"SELECT {TRANSFER_COLUMNS} FROM transfers WHERE id = %s", (transfer_id,)
+    ).fetchone()
+
+
+def cancel_pending_transfer(conn: psycopg.Connection, transfer_id: int) -> Row | None:
+    """Atomically cancel a transfer, but only if it is still PENDING.
+
+    The status check lives in the UPDATE's WHERE clause, so two simultaneous
+    cancel requests cannot both succeed: exactly one gets a row back.
+    """
+    return conn.execute(
+        f"""
+        UPDATE transfers SET status = 'CANCELLED'
+        WHERE id = %s AND status = 'PENDING'
+        RETURNING {TRANSFER_COLUMNS}
+        """,
+        (transfer_id,),
+    ).fetchone()
+
+
+def list_customer_transfers(
+    conn: psycopg.Connection, customer_id: int, status: str | None = None
+) -> list[Row]:
+    """A customer's transfers, newest first (id breaks ties), optionally by status."""
+    sql = f"SELECT {TRANSFER_COLUMNS} FROM transfers WHERE customer_id = %s"
+    params: list[Any] = [customer_id]
+    if status is not None:
+        sql += " AND status = %s"
+        params.append(status)
+    sql += " ORDER BY created_at DESC, id DESC"
+    return conn.execute(sql, params).fetchall()
+
+
+def list_customers(conn: psycopg.Connection, limit: int = 500) -> list[Row]:
+    """All customers (capped), for the demo page's picker."""
+    return conn.execute(
+        "SELECT id, full_name, email FROM customers ORDER BY id LIMIT %s", (limit,)
+    ).fetchall()
+
+
+def list_recipients(conn: psycopg.Connection, customer_id: int) -> list[Row]:
+    """The saved recipients of one customer."""
+    return conn.execute(
+        """
+        SELECT id, customer_id, full_name, phone, country_code
+        FROM recipients WHERE customer_id = %s ORDER BY full_name, id
+        """,
+        (customer_id,),
+    ).fetchall()
