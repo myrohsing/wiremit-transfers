@@ -18,8 +18,8 @@ INSERT INTO customers (id, full_name, email) VALUES
     (1, 'Tendai Moyo',      'tendai.moyo@example.com'),
     (2, 'Rudo Chikwanha',   'rudo.chikwanha@example.com'),
     (3, 'Tafadzwa Ndlovu',  'tafadzwa.ndlovu@example.com'),
-    (4, 'Nyasha Sibanda',   'nyasha.sibanda@example.com'),    
-    (5, 'Chiedza Mutasa',   'chiedza.mutasa@example.com');    
+    (4, 'Nyasha Sibanda',   'nyasha.sibanda@example.com'),   -- saved a recipient, never sent
+    (5, 'Chiedza Mutasa',   'chiedza.mutasa@example.com');   -- brand new, nothing yet
 
 INSERT INTO recipients (id, customer_id, full_name, phone, country_code) VALUES
     (1, 1, 'Farai Moyo',        '+263771000001', 'ZW'),

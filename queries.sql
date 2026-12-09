@@ -1,4 +1,14 @@
+-- =============================================================================
+-- Wiremit transfers service - reporting queries
+-- =============================================================================
+-- Each query starts with a "-- name:" marker so the test-suite can load and run
+-- them individually. Run by hand with:  psql -f queries.sql
+-- =============================================================================
 
+
+-- name: a_pending_transfers_older_than_1_hour
+-- (a) PENDING transfers older than 1 hour, with customer and recipient names.
+--     Oldest first, so the most overdue transfer is at the top.
 SELECT
     t.id                         AS transfer_id,
     c.full_name                  AS customer_name,
@@ -16,6 +26,12 @@ WHERE t.status = 'PENDING'
 ORDER BY t.created_at ASC, t.id ASC;
 
 
+-- name: b_monthly_totals_per_customer
+-- (b) Total amount and total fees per customer for the current calendar month,
+--     highest total amount first.
+--     Cancelled and failed transfers are left out because that money was never
+--     sent. To count PAID only, change the filter to: t.status = 'PAID'.
+--     "This month" follows the database session time zone (UTC in the Docker setup).
 SELECT
     c.id                  AS customer_id,
     c.full_name           AS customer_name,
@@ -31,7 +47,10 @@ GROUP BY c.id, c.full_name
 ORDER BY total_amount DESC, total_fees DESC, c.id ASC;
 
 
-
+-- name: c_customers_with_no_transfers
+-- (c) Customers who have never sent a transfer (any status counts as "sent").
+--     NOT EXISTS is used instead of LEFT JOIN ... IS NULL: same result, clearer
+--     intent, and it can stop at the first matching transfer.
 SELECT
     c.id,
     c.full_name,
