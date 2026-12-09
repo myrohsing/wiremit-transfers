@@ -67,8 +67,25 @@ curl -X POST http://localhost:8000/transfers -H 'content-type: application/json'
 ```
 
 Reset the database to the sample data: `docker compose down -v && docker compose up --build`.
-Run the report queries: `docker compose exec db psql -U wiremit -d wiremit -f /dev/stdin < queries.sql`
-(use your `POSTGRES_USER` / `POSTGRES_DB` if you changed them).
+Run the report queries (use your `POSTGRES_USER` / `POSTGRES_DB` if you changed them):
+
+```bash
+# macOS / Linux / Git Bash
+docker compose exec -T db psql -U wiremit -d wiremit < queries.sql
+```
+
+```powershell
+# Windows PowerShell (the < redirect does not work there)
+Get-Content queries.sql | docker compose exec -T db psql -U wiremit -d wiremit
+```
+
+The same calls from PowerShell:
+
+```powershell
+Invoke-RestMethod http://localhost:8000/health
+Invoke-RestMethod -Method Post http://localhost:8000/transfers -ContentType 'application/json' `
+  -Body '{"customerId": 1, "recipientId": 1, "amount": 100}'
+```
 
 ## Run the tests
 
