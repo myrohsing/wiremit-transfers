@@ -16,7 +16,9 @@ function feeCents(amountCents) {
 
 /** Read what the person typed. Returns { cents } or { error } (error is a plain-English hint). */
 function parseAmount(text) {
-  const t = text.trim().replace(/^\$/, "").replace(/,/g, "");
+  let t = text.trim().replace(/^\$/, "");
+  // "12,50" is a decimal comma (many locales); "1,250" or "1,250.50" use thousands commas.
+  t = /^\d+,\d{1,2}$/.test(t) ? t.replace(",", ".") : t.replace(/,/g, "");
   if (t === "") return { empty: true };
   if (!/^\d*\.?\d*$/.test(t) || t === ".") return { error: "Enter a number, like 125.50.", keep: true };
   const [whole, fraction = ""] = t.split(".");

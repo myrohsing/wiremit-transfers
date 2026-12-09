@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +13,7 @@ from app.main import create_app
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def post_transfer(client: TestClient, **body):
@@ -276,7 +276,9 @@ def test_list_status_filter(client, make):
     pending = make.transfer(cid, rid, status="PENDING")
     paid = make.transfer(cid, rid, status="PAID")
     make.transfer(cid, rid, status="FAILED")
-    ids = lambda q: [t["id"] for t in client.get(f"/customers/{cid}/transfers{q}").json()]
+    def ids(q):
+        return [t["id"] for t in client.get(f"/customers/{cid}/transfers{q}").json()]
+
     assert ids("?status=PENDING") == [pending]
     assert ids("?status=PAID") == [paid]
     assert ids("?status=paid") == [paid]  # case-insensitive
@@ -387,3 +389,267 @@ def test_page_assets_are_served(client, path, content_type):
 def test_the_page_does_not_hide_the_api_docs(client):
     assert client.get("/docs").status_code == 200
     assert client.get("/openapi.json").status_code == 200
+
+
+# ------------------------------------------------- PATCH /transfers/{id}/status
+
+
+@pytest.mark.parametrize("new_status", ["PAID", "FAILED"])
+def test_status_moves_pending_to_paid_or_failed(client, make, new_status):
+    cid, rid = make.customer_with_recipient()
+    tid = make.transfer(cid, rid)
+    r = client.patch(f"/transfers/{tid}/status", json={"status": new_status})
+    assert r.status_code == 200
+    assert r.json()["status"] == new_status
+    saved = make.conn.execute("SELECT status FROM transfers WHERE id = %s", (tid,)).fetchone()
+    assert saved["status"] == new_status
+
+
+@pytest.mark.parametrize("start", ["PAID", "FAILED", "CANCELLED"])
+def test_status_rejects_a_transfer_that_is_not_pending(client, make, start):
+    cid, rid = make.customer_with_recipient()
+    tid = make.transfer(cid, rid, status=start)
+    r = client.patch(f"/transfers/{tid}/status", json={"status": "PAID"})
+    assert r.status_code == 409
+    assert r.json()["error"] == "conflict"
+    assert start in r.json()["message"]
+
+
+def test_status_cannot_be_applied_twice(client, make):
+    cid, rid = make.customer_with_recipient()
+    tid = make.transfer(cid, rid)
+    assert client.patch(f"/transfers/{tid}/status", json={"status": "PAID"}).status_code == 200
+    assert client.patch(f"/transfers/{tid}/status", json={"status": "FAILED"}).status_code == 409
+
+
+def test_status_unknown_transfer_is_404(client):
+    r = client.patch("/transfers/999/status", json={"status": "PAID"})
+    assert r.status_code == 404
+
+
+@pytest.mark.parametrize("body", [{"status": "PENDING"}, {"status": "CANCELLED"}, {"status": "paid"}, {}, {"status": 1}])
+def test_status_rejects_bad_values(client, make, body):
+    cid, rid = make.customer_with_recipient()
+    tid = make.transfer(cid, rid)
+    r = client.patch(f"/transfers/{tid}/status", json=body)
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_request"
+
+
+# --------------------------------------------------------------- POST /customers
+
+
+def test_create_customer(client):
+    r = client.post("/customers", json={"fullName": "  Tendai   Moyo ", "email": " tendai@example.com "})
+    assert r.status_code == 201
+    body = r.json()
+    assert body["fullName"] == "Tendai Moyo" and body["email"] == "tendai@example.com"
+    assert r.headers["location"] == f"/customers/{body['id']}"
+    assert body in client.get("/customers").json()
+
+
+def test_create_customer_duplicate_email_is_409_ignoring_case(client):
+    assert client.post("/customers", json={"fullName": "A", "email": "a@example.com"}).status_code == 201
+    r = client.post("/customers", json={"fullName": "B", "email": "A@Example.com"})
+    assert r.status_code == 409
+    assert r.json()["error"] == "conflict"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"fullName": "A"},
+        {"email": "a@example.com"},
+        {"fullName": "   ", "email": "a@example.com"},
+        {"fullName": "A", "email": "not-an-email"},
+        {"fullName": "A", "email": "a@b"},
+        {"fullName": "A" * 201, "email": "a@example.com"},
+        {"fullName": 5, "email": "a@example.com"},
+        {"fullName": "A", "email": None},
+    ],
+)
+def test_create_customer_rejects_bad_input(client, body):
+    r = client.post("/customers", json=body)
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_request"
+
+
+# ------------------------------------------------ POST /customers/{id}/recipients
+
+
+def test_create_recipient(client, make):
+    cid = make.customer()
+    r = client.post(
+        f"/customers/{cid}/recipients",
+        json={"fullName": "Rudo Chari", "phone": "+263 77 123 4567", "countryCode": "zw"},
+    )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["customerId"] == cid and body["countryCode"] == "ZW"
+    assert body in client.get(f"/customers/{cid}/recipients").json()
+
+
+def test_create_recipient_without_phone(client, make):
+    cid = make.customer()
+    r = client.post(f"/customers/{cid}/recipients", json={"fullName": "Rudo", "countryCode": "ZA"})
+    assert r.status_code == 201 and r.json()["phone"] is None
+
+
+def test_new_recipient_can_receive_a_transfer(client, make):
+    cid = make.customer()
+    rid = client.post(
+        f"/customers/{cid}/recipients", json={"fullName": "Rudo", "countryCode": "ZW"}
+    ).json()["id"]
+    r = post_transfer(client, customerId=cid, recipientId=rid, amount=50)
+    assert r.status_code == 201
+
+
+def test_create_recipient_unknown_customer_is_404(client):
+    r = client.post("/customers/999/recipients", json={"fullName": "Rudo", "countryCode": "ZW"})
+    assert r.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"countryCode": "ZW"},
+        {"fullName": "Rudo"},
+        {"fullName": "Rudo", "countryCode": "ZWE"},
+        {"fullName": "Rudo", "countryCode": "1A"},
+        {"fullName": "Rudo", "countryCode": "ZW", "phone": "abc"},
+        {"fullName": "Rudo", "countryCode": "ZW", "phone": 12345678},
+        {"fullName": " ", "countryCode": "ZW"},
+    ],
+)
+def test_create_recipient_rejects_bad_input(client, make, body):
+    cid = make.customer()
+    r = client.post(f"/customers/{cid}/recipients", json=body)
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_request"
+
+
+# -------------------------------------------------------------------- pagination
+
+
+def _five_transfers(make):
+    cid, rid = make.customer_with_recipient()
+    base = now() - timedelta(days=1)
+    ids = [make.transfer(cid, rid, created_at=base + timedelta(minutes=i)) for i in range(5)]
+    return cid, list(reversed(ids))  # newest first
+
+
+def test_transfers_are_paged_with_limit_and_offset(client, make):
+    cid, newest_first = _five_transfers(make)
+    page1 = client.get(f"/customers/{cid}/transfers?limit=2&offset=0")
+    page2 = client.get(f"/customers/{cid}/transfers?limit=2&offset=2")
+    page3 = client.get(f"/customers/{cid}/transfers?limit=2&offset=4")
+    assert [t["id"] for t in page1.json()] == newest_first[0:2]
+    assert [t["id"] for t in page2.json()] == newest_first[2:4]
+    assert [t["id"] for t in page3.json()] == newest_first[4:5]
+    assert page1.headers["x-total-count"] == "5"
+
+
+def test_total_count_respects_the_status_filter(client, make):
+    cid, rid = make.customer_with_recipient()
+    make.transfer(cid, rid, status="PAID")
+    make.transfer(cid, rid, status="PAID")
+    make.transfer(cid, rid, status="PENDING")
+    r = client.get(f"/customers/{cid}/transfers?status=paid&limit=1")
+    assert len(r.json()) == 1 and r.headers["x-total-count"] == "2"
+
+
+def test_default_page_size_is_50(client, make):
+    cid, rid = make.customer_with_recipient()
+    for _ in range(52):
+        make.transfer(cid, rid)
+    r = client.get(f"/customers/{cid}/transfers")
+    assert len(r.json()) == 50 and r.headers["x-total-count"] == "52"
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=201", "limit=abc", "offset=-1", "offset=1.5"])
+def test_paging_rejects_bad_values(client, make, query):
+    cid = make.customer()
+    r = client.get(f"/customers/{cid}/transfers?{query}")
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_request"
+
+
+# ------------------------------------------------------------------ idempotency
+
+
+def _count(make) -> int:
+    return make.conn.execute("SELECT count(*) AS n FROM transfers").fetchone()["n"]
+
+
+def test_same_idempotency_key_returns_the_original_transfer(client, make):
+    cid, rid = make.customer_with_recipient()
+    body = {"customerId": cid, "recipientId": rid, "amount": 100}
+    first = client.post("/transfers", json=body, headers={"Idempotency-Key": "abc-1"})
+    second = client.post("/transfers", json=body, headers={"Idempotency-Key": "abc-1"})
+    assert first.status_code == 201 and second.status_code == 200
+    assert second.json() == first.json()
+    assert second.headers["location"] == first.headers["location"]
+    assert _count(make) == 1
+
+
+def test_idempotency_key_reused_with_different_request_is_409(client, make):
+    cid, rid = make.customer_with_recipient()
+    h = {"Idempotency-Key": "k"}
+    assert client.post("/transfers", json={"customerId": cid, "recipientId": rid, "amount": 100}, headers=h).status_code == 201
+    r = client.post("/transfers", json={"customerId": cid, "recipientId": rid, "amount": 200}, headers=h)
+    assert r.status_code == 409 and r.json()["error"] == "idempotency_conflict"
+    assert _count(make) == 1
+
+
+def test_different_keys_and_no_key_create_separate_transfers(client, make):
+    cid, rid = make.customer_with_recipient()
+    body = {"customerId": cid, "recipientId": rid, "amount": 100}
+    client.post("/transfers", json=body, headers={"Idempotency-Key": "a"})
+    client.post("/transfers", json=body, headers={"Idempotency-Key": "b"})
+    client.post("/transfers", json=body)
+    client.post("/transfers", json=body)
+    assert _count(make) == 4
+
+
+def test_same_key_from_two_customers_is_independent(client, make):
+    c1, r1 = make.customer_with_recipient()
+    c2, r2 = make.customer_with_recipient()
+    h = {"Idempotency-Key": "shared"}
+    assert client.post("/transfers", json={"customerId": c1, "recipientId": r1, "amount": 50}, headers=h).status_code == 201
+    assert client.post("/transfers", json={"customerId": c2, "recipientId": r2, "amount": 50}, headers=h).status_code == 201
+
+
+def test_idempotency_key_does_not_hide_ownership_errors(client, make):
+    c1, _ = make.customer_with_recipient()
+    _, r2 = make.customer_with_recipient()
+    r = client.post(
+        "/transfers",
+        json={"customerId": c1, "recipientId": r2, "amount": 50},
+        headers={"Idempotency-Key": "x"},
+    )
+    assert r.status_code == 400 and _count(make) == 0
+
+
+@pytest.mark.parametrize("key", ["", "   ", "x" * 256])
+def test_bad_idempotency_key_is_400(client, make, key):
+    cid, rid = make.customer_with_recipient()
+    r = client.post(
+        "/transfers",
+        json={"customerId": cid, "recipientId": rid, "amount": 50},
+        headers={"Idempotency-Key": key},
+    )
+    assert r.status_code == 400 and r.json()["error"] == "invalid_request"
+
+
+def test_simultaneous_requests_with_one_key_create_one_transfer(client, make):
+    cid, rid = make.customer_with_recipient()
+    body = {"customerId": cid, "recipientId": rid, "amount": 100}
+
+    def send(_):
+        return client.post("/transfers", json=body, headers={"Idempotency-Key": "race"}).status_code
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        codes = list(pool.map(send, range(8)))
+    assert codes.count(201) == 1 and codes.count(200) == 7
+    assert _count(make) == 1

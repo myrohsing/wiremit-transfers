@@ -64,6 +64,7 @@ CREATE TABLE transfers (
     total         NUMERIC(12,2) NOT NULL,   -- what the customer pays = amount + fee
     status        TEXT          NOT NULL DEFAULT 'PENDING',
     created_at    TIMESTAMPTZ   NOT NULL DEFAULT now(),
+    idempotency_key TEXT,                   -- optional client-chosen key; see index below
 
     CONSTRAINT transfers_customer_fk
         FOREIGN KEY (customer_id) REFERENCES customers (id),
@@ -86,6 +87,11 @@ CREATE TABLE transfers (
 -- "A customer's transfers, newest first" (GET /customers/{id}/transfers).
 CREATE INDEX transfers_customer_created_idx
     ON transfers (customer_id, created_at DESC, id DESC);
+
+-- Retrying a request with the same Idempotency-Key must not create a second transfer.
+CREATE UNIQUE INDEX transfers_idempotency_key_idx
+    ON transfers (customer_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 
 -- Small partial index for "stuck pending transfers" sweeps (queries.sql, query a).
 CREATE INDEX transfers_pending_created_idx

@@ -67,8 +67,25 @@ curl -X POST http://localhost:8000/transfers -H 'content-type: application/json'
 ```
 
 Reset the database to the sample data: `docker compose down -v && docker compose up --build`.
-Run the report queries: `docker compose exec db psql -U wiremit -d wiremit -f /dev/stdin < queries.sql`
-(use your `POSTGRES_USER` / `POSTGRES_DB` if you changed them).
+Run the report queries (use your `POSTGRES_USER` / `POSTGRES_DB` if you changed them):
+
+```bash
+# macOS / Linux / Git Bash
+docker compose exec -T db psql -U wiremit -d wiremit < queries.sql
+```
+
+```powershell
+# Windows PowerShell (the < redirect does not work there)
+Get-Content queries.sql | docker compose exec -T db psql -U wiremit -d wiremit
+```
+
+The same calls from PowerShell:
+
+```powershell
+Invoke-RestMethod http://localhost:8000/health
+Invoke-RestMethod -Method Post http://localhost:8000/transfers -ContentType 'application/json' `
+  -Body '{"customerId": 1, "recipientId": 1, "amount": 100}'
+```
 
 ## Run the tests
 
@@ -88,20 +105,31 @@ Settings come from `.env` (or real environment variables, which take priority). 
 port 5432 is already used on your machine, set `POSTGRES_PORT=5433` in `.env`.
 The fee unit tests (`tests/test_fees.py`, `tests/test_config.py`) need no database.
 
-CI (`.github/workflows/ci.yml`) runs the tests against a Postgres service container on
-every push and pull request, then starts the Compose stack and calls the live API.
+Check style and test coverage the same way CI does:
+
+```bash
+ruff check .
+pytest --cov=app --cov-report=term-missing --cov-fail-under=90
+```
+
+CI (`.github/workflows/ci.yml`) runs the linter, then the tests with a coverage floor,
+against a Postgres service container on every push and pull request. It then starts the
+Compose stack and calls the live API.
 
 ## API
 
 | Endpoint | Behaviour |
 |---|---|
 | `GET /health` | `200 {"status":"ok"}`; `503` if the database cannot be reached |
-| `POST /transfers` | Body `customerId`, `recipientId`, `amount`. Validates, calculates fee and total, saves as `PENDING`, returns `201` with a `Location` header. `400` with a clear message for invalid input |
+| `POST /transfers` | Body `customerId`, `recipientId`, `amount`. Validates, calculates fee and total, saves as `PENDING`, returns `201` with a `Location` header. `400` with a clear message for invalid input. Optional `Idempotency-Key` header: repeating a request with the same key returns the original transfer (`200`) instead of creating another; reusing the key for a different request is `409`. |
 | `GET /transfers/{id}` | The transfer, or `404` |
 | `PATCH /transfers/{id}/cancel` | Cancels a `PENDING` transfer (`200`). `409` if it is not `PENDING`, `404` if unknown |
-| `GET /customers/{id}/transfers` | Newest first. Optional `?status=PENDING\|PAID\|FAILED\|CANCELLED` (case-insensitive). `404` for an unknown customer, `400` for an invalid status |
+| `PATCH /transfers/{id}/status` | Body `{"status": "PAID"}` or `"FAILED"`. Settles a `PENDING` transfer once (`200`). `409` if it is not `PENDING`, `404` if unknown, `400` for any other status |
+| `GET /customers/{id}/transfers` | Newest first. Optional `?status=PENDING\|PAID\|FAILED\|CANCELLED` (case-insensitive). Paged with `?limit=` (1-200, default 50) and `?offset=`; the `X-Total-Count` header holds the full match count. `404` for an unknown customer, `400` for an invalid status or paging value |
 | `GET /customers` | Extra, for the web page: all customers (id, fullName, email) |
 | `GET /customers/{id}/recipients` | Extra, for the web page: that customer's saved recipients. `404` for an unknown customer |
+| `POST /customers` | Body `{"fullName", "email"}`. Creates a customer (`201`). `409` if the email is taken (case-insensitive), `400` for invalid input |
+| `POST /customers/{id}/recipients` | Body `{"fullName", "countryCode", "phone"?}`. Saves a recipient (`201`). `404` for an unknown customer, `400` for invalid input |
 
 A transfer looks like this (`amount`, `fee` and `total` are JSON numbers in USD):
 

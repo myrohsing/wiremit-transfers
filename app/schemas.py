@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -30,6 +31,73 @@ class TransferCreate(BaseModel):
     def _check_amount(cls, value: Any) -> Decimal:
         # Raises ValueError with a clear message, reported to the client as a 400.
         return validate_amount(value)
+
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _clean_name(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("fullName must not be blank")
+    value = " ".join(value.split())  # trim and collapse inner whitespace
+    if len(value) > 200:
+        raise ValueError("fullName must be at most 200 characters")
+    return value
+
+
+class CustomerCreate(BaseModel):
+    fullName: str
+    email: str
+
+    @field_validator("fullName", mode="before")
+    @classmethod
+    def _name(cls, value: Any) -> str:
+        return _clean_name(value)
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _email(cls, value: Any) -> str:
+        if not isinstance(value, str) or not EMAIL_RE.match(value.strip()):
+            raise ValueError("email must look like name@example.com")
+        return value.strip()
+
+
+class RecipientCreate(BaseModel):
+    fullName: str
+    phone: str | None = None
+    countryCode: str
+
+    @field_validator("fullName", mode="before")
+    @classmethod
+    def _name(cls, value: Any) -> str:
+        return _clean_name(value)
+
+    @field_validator("phone", mode="before")
+    @classmethod
+    def _phone(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("phone must be text")
+        value = value.strip()
+        if not value:
+            return None
+        if not re.fullmatch(r"\+?[0-9 ()-]{6,20}", value):
+            raise ValueError("phone must be 6-20 digits, optionally starting with +")
+        return value
+
+    @field_validator("countryCode", mode="before")
+    @classmethod
+    def _country(cls, value: Any) -> str:
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z]{2}", value.strip()):
+            raise ValueError("countryCode must be a 2-letter country code, like ZW")
+        return value.strip().upper()
+
+
+class StatusUpdate(BaseModel):
+    """Body of PATCH /transfers/{id}/status. Only PAID and FAILED can be set."""
+
+    status: Literal["PAID", "FAILED"]
 
 
 class CustomerOut(BaseModel):

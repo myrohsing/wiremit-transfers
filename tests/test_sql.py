@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import psycopg
@@ -12,7 +12,7 @@ from tests.conftest import ROOT, load_queries
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def insert_transfer(conn, cid, rid, amount="100.00", fee="3.00", total="103.00", status="PENDING"):
@@ -119,7 +119,9 @@ def test_country_code_must_be_two_capital_letters(make):
 
 def test_sample_data_loads_and_meets_the_brief(make):
     make.conn.execute((ROOT / "sample_data.sql").read_text())
-    count = lambda t: make.conn.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"]
+    def count(table):
+        return make.conn.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"]
+
     assert count("customers") >= 3
     assert count("recipients") >= 4
     assert count("transfers") >= 10

@@ -45,8 +45,11 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
-      - name: Run tests
-        run: pytest -v
+      - name: Lint
+        run: ruff check .
+
+      - name: Run tests with coverage (fails under 90%)
+        run: pytest -v --cov=app --cov-report=term-missing --cov-fail-under=90
 
   docker:
     name: Docker Compose smoke test
