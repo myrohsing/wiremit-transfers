@@ -1,4 +1,4 @@
-# Start everything:   cp .env.example .env && docker compose up --build
+ # Start everything:   cp .env.example .env && docker compose up --build
 # Reset the database: docker compose down -v   (the sample data is reloaded on next start)
 
 services:

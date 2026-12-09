@@ -1,14 +1,14 @@
-# Secrets - never commit
+#never commit
 .env
 
-# Python
+
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
 venv/
 
-# Editors / OS
+
 .idea/
 .vscode/
 .DS_Store
