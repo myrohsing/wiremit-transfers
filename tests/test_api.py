@@ -432,3 +432,96 @@ def test_status_rejects_bad_values(client, make, body):
     r = client.patch(f"/transfers/{tid}/status", json=body)
     assert r.status_code == 400
     assert r.json()["error"] == "invalid_request"
+
+
+# --------------------------------------------------------------- POST /customers
+
+
+def test_create_customer(client):
+    r = client.post("/customers", json={"fullName": "  Tendai   Moyo ", "email": " tendai@example.com "})
+    assert r.status_code == 201
+    body = r.json()
+    assert body["fullName"] == "Tendai Moyo" and body["email"] == "tendai@example.com"
+    assert r.headers["location"] == f"/customers/{body['id']}"
+    assert body in client.get("/customers").json()
+
+
+def test_create_customer_duplicate_email_is_409_ignoring_case(client):
+    assert client.post("/customers", json={"fullName": "A", "email": "a@example.com"}).status_code == 201
+    r = client.post("/customers", json={"fullName": "B", "email": "A@Example.com"})
+    assert r.status_code == 409
+    assert r.json()["error"] == "conflict"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"fullName": "A"},
+        {"email": "a@example.com"},
+        {"fullName": "   ", "email": "a@example.com"},
+        {"fullName": "A", "email": "not-an-email"},
+        {"fullName": "A", "email": "a@b"},
+        {"fullName": "A" * 201, "email": "a@example.com"},
+        {"fullName": 5, "email": "a@example.com"},
+        {"fullName": "A", "email": None},
+    ],
+)
+def test_create_customer_rejects_bad_input(client, body):
+    r = client.post("/customers", json=body)
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_request"
+
+
+# ------------------------------------------------ POST /customers/{id}/recipients
+
+
+def test_create_recipient(client, make):
+    cid = make.customer()
+    r = client.post(
+        f"/customers/{cid}/recipients",
+        json={"fullName": "Rudo Chari", "phone": "+263 77 123 4567", "countryCode": "zw"},
+    )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["customerId"] == cid and body["countryCode"] == "ZW"
+    assert body in client.get(f"/customers/{cid}/recipients").json()
+
+
+def test_create_recipient_without_phone(client, make):
+    cid = make.customer()
+    r = client.post(f"/customers/{cid}/recipients", json={"fullName": "Rudo", "countryCode": "ZA"})
+    assert r.status_code == 201 and r.json()["phone"] is None
+
+
+def test_new_recipient_can_receive_a_transfer(client, make):
+    cid = make.customer()
+    rid = client.post(
+        f"/customers/{cid}/recipients", json={"fullName": "Rudo", "countryCode": "ZW"}
+    ).json()["id"]
+    r = post_transfer(client, customerId=cid, recipientId=rid, amount=50)
+    assert r.status_code == 201
+
+
+def test_create_recipient_unknown_customer_is_404(client):
+    r = client.post("/customers/999/recipients", json={"fullName": "Rudo", "countryCode": "ZW"})
+    assert r.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"countryCode": "ZW"},
+        {"fullName": "Rudo"},
+        {"fullName": "Rudo", "countryCode": "ZWE"},
+        {"fullName": "Rudo", "countryCode": "1A"},
+        {"fullName": "Rudo", "countryCode": "ZW", "phone": "abc"},
+        {"fullName": "Rudo", "countryCode": "ZW", "phone": 12345678},
+        {"fullName": " ", "countryCode": "ZW"},
+    ],
+)
+def test_create_recipient_rejects_bad_input(client, make, body):
+    cid = make.customer()
+    r = client.post(f"/customers/{cid}/recipients", json=body)
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_request"

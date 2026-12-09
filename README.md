@@ -120,6 +120,8 @@ every push and pull request, then starts the Compose stack and calls the live AP
 | `GET /customers/{id}/transfers` | Newest first. Optional `?status=PENDING\|PAID\|FAILED\|CANCELLED` (case-insensitive). `404` for an unknown customer, `400` for an invalid status |
 | `GET /customers` | Extra, for the web page: all customers (id, fullName, email) |
 | `GET /customers/{id}/recipients` | Extra, for the web page: that customer's saved recipients. `404` for an unknown customer |
+| `POST /customers` | Body `{"fullName", "email"}`. Creates a customer (`201`). `409` if the email is taken (case-insensitive), `400` for invalid input |
+| `POST /customers/{id}/recipients` | Body `{"fullName", "countryCode", "phone"?}`. Saves a recipient (`201`). `404` for an unknown customer, `400` for invalid input |
 
 A transfer looks like this (`amount`, `fee` and `total` are JSON numbers in USD):
 

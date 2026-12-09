@@ -121,6 +121,40 @@ def list_customer_transfers(
     return conn.execute(sql, params).fetchall()
 
 
+def insert_customer(conn: psycopg.Connection, full_name: str, email: str) -> Row | None:
+    """Create a customer. Returns None if the email is already taken (case-insensitive).
+
+    ``ON CONFLICT DO NOTHING`` covers the unique index on ``lower(email)``, so two
+    simultaneous sign-ups with the same email cannot both succeed.
+    """
+    return conn.execute(
+        """
+        INSERT INTO customers (full_name, email) VALUES (%s, %s)
+        ON CONFLICT DO NOTHING
+        RETURNING id, full_name, email
+        """,
+        (full_name, email),
+    ).fetchone()
+
+
+def insert_recipient(
+    conn: psycopg.Connection,
+    customer_id: int,
+    full_name: str,
+    phone: str | None,
+    country_code: str,
+) -> Row | None:
+    """Save a recipient for a customer. Returns None if the customer does not exist."""
+    return conn.execute(
+        """
+        INSERT INTO recipients (customer_id, full_name, phone, country_code)
+        SELECT c.id, %s, %s, %s FROM customers c WHERE c.id = %s
+        RETURNING id, customer_id, full_name, phone, country_code
+        """,
+        (full_name, phone, country_code, customer_id),
+    ).fetchone()
+
+
 def list_customers(conn: psycopg.Connection, limit: int = 500) -> list[Row]:
     """All customers (capped), for the demo page's picker."""
     return conn.execute(

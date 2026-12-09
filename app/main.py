@@ -19,7 +19,9 @@ from app.config import build_conninfo
 from app.fees import quote
 from app.schemas import (
     MAX_ID,
+    CustomerCreate,
     CustomerOut,
+    RecipientCreate,
     RecipientOut,
     StatusUpdate,
     TransferCreate,
@@ -220,6 +222,34 @@ def create_app(conninfo: str | None = None) -> FastAPI:
     def list_customers(pool: ConnectionPool = Depends(get_pool)):
         with pool.connection() as conn:
             return [CustomerOut.from_row(r) for r in db.list_customers(conn)]
+
+    @app.post("/customers", response_model=CustomerOut, status_code=201)
+    def create_customer(
+        body: CustomerCreate, response: Response, pool: ConnectionPool = Depends(get_pool)
+    ):
+        with pool.connection() as conn:
+            row = db.insert_customer(conn, body.fullName, body.email)
+        if row is None:
+            raise ApiError(409, "conflict", f"a customer with email {body.email} already exists")
+        response.headers["Location"] = f"/customers/{row['id']}"
+        return CustomerOut.from_row(row)
+
+    @app.post(
+        "/customers/{customer_id}/recipients", response_model=RecipientOut, status_code=201
+    )
+    def create_recipient(
+        body: RecipientCreate,
+        response: Response,
+        customer_id: int = CustomerId,
+        pool: ConnectionPool = Depends(get_pool),
+    ):
+        with pool.connection() as conn:
+            row = db.insert_recipient(
+                conn, customer_id, body.fullName, body.phone, body.countryCode
+            )
+        if row is None:
+            raise ApiError(404, "not_found", f"customer {customer_id} not found")
+        return RecipientOut.from_row(row)
 
     @app.get("/customers/{customer_id}/recipients", response_model=list[RecipientOut])
     def list_customer_recipients(
