@@ -105,8 +105,16 @@ Settings come from `.env` (or real environment variables, which take priority). 
 port 5432 is already used on your machine, set `POSTGRES_PORT=5433` in `.env`.
 The fee unit tests (`tests/test_fees.py`, `tests/test_config.py`) need no database.
 
-CI (`.github/workflows/ci.yml`) runs the tests against a Postgres service container on
-every push and pull request, then starts the Compose stack and calls the live API.
+Check style and test coverage the same way CI does:
+
+```bash
+ruff check .
+pytest --cov=app --cov-report=term-missing --cov-fail-under=90
+```
+
+CI (`.github/workflows/ci.yml`) runs the linter, then the tests with a coverage floor,
+against a Postgres service container on every push and pull request. It then starts the
+Compose stack and calls the live API.
 
 ## API
 

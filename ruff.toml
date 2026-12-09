@@ -1,0 +1,12 @@
+target-version = "py313"
+line-length = 100
+extend-exclude = ["app/static"]
+
+[lint]
+# E/F = pycodestyle and pyflakes errors, I = import order, B = likely bugs, UP = modern syntax
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]  # line length is a formatting taste, not a bug
+
+[lint.flake8-bugbear]
+# FastAPI's normal style is `x = Depends(...)` / `Query(...)` in a function signature.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Header"]

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +13,7 @@ from app.main import create_app
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def post_transfer(client: TestClient, **body):
@@ -276,7 +276,9 @@ def test_list_status_filter(client, make):
     pending = make.transfer(cid, rid, status="PENDING")
     paid = make.transfer(cid, rid, status="PAID")
     make.transfer(cid, rid, status="FAILED")
-    ids = lambda q: [t["id"] for t in client.get(f"/customers/{cid}/transfers{q}").json()]
+    def ids(q):
+        return [t["id"] for t in client.get(f"/customers/{cid}/transfers{q}").json()]
+
     assert ids("?status=PENDING") == [pending]
     assert ids("?status=PAID") == [paid]
     assert ids("?status=paid") == [paid]  # case-insensitive
