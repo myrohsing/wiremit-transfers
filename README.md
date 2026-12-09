@@ -116,6 +116,7 @@ every push and pull request, then starts the Compose stack and calls the live AP
 | `POST /transfers` | Body `customerId`, `recipientId`, `amount`. Validates, calculates fee and total, saves as `PENDING`, returns `201` with a `Location` header. `400` with a clear message for invalid input |
 | `GET /transfers/{id}` | The transfer, or `404` |
 | `PATCH /transfers/{id}/cancel` | Cancels a `PENDING` transfer (`200`). `409` if it is not `PENDING`, `404` if unknown |
+| `PATCH /transfers/{id}/status` | Body `{"status": "PAID"}` or `"FAILED"`. Settles a `PENDING` transfer once (`200`). `409` if it is not `PENDING`, `404` if unknown, `400` for any other status |
 | `GET /customers/{id}/transfers` | Newest first. Optional `?status=PENDING\|PAID\|FAILED\|CANCELLED` (case-insensitive). `404` for an unknown customer, `400` for an invalid status |
 | `GET /customers` | Extra, for the web page: all customers (id, fullName, email) |
 | `GET /customers/{id}/recipients` | Extra, for the web page: that customer's saved recipients. `404` for an unknown customer |

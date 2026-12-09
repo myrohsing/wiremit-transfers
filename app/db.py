@@ -88,6 +88,26 @@ def cancel_pending_transfer(conn: psycopg.Connection, transfer_id: int) -> Row |
     ).fetchone()
 
 
+def settle_pending_transfer(
+    conn: psycopg.Connection, transfer_id: int, new_status: str
+) -> Row | None:
+    """Atomically move a PENDING transfer to PAID or FAILED.
+
+    Same pattern as cancel: the "still PENDING" check is in the WHERE clause, so a
+    transfer can be settled exactly once, even with simultaneous requests.
+    """
+    if new_status not in ("PAID", "FAILED"):
+        raise ValueError("new_status must be PAID or FAILED")
+    return conn.execute(
+        f"""
+        UPDATE transfers SET status = %s
+        WHERE id = %s AND status = 'PENDING'
+        RETURNING {TRANSFER_COLUMNS}
+        """,
+        (new_status, transfer_id),
+    ).fetchone()
+
+
 def list_customer_transfers(
     conn: psycopg.Connection, customer_id: int, status: str | None = None
 ) -> list[Row]:

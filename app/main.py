@@ -17,7 +17,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app import db
 from app.config import build_conninfo
 from app.fees import quote
-from app.schemas import MAX_ID, CustomerOut, RecipientOut, TransferCreate, TransferOut
+from app.schemas import (
+    MAX_ID,
+    CustomerOut,
+    RecipientOut,
+    StatusUpdate,
+    TransferCreate,
+    TransferOut,
+)
 
 log = logging.getLogger("wiremit")
 
@@ -56,6 +63,8 @@ def _describe(error: dict) -> str:
         return f"{field} must be a whole number"
     if kind in ("greater_than", "less_than_equal"):
         return f"{field} must be a whole number between 1 and {MAX_ID}"
+    if kind == "literal_error":
+        return f"{field} must be one of {error['ctx']['expected']}"
     if kind == "json_invalid":
         return "request body is not valid JSON"
     if kind == "model_attributes_type":
@@ -160,6 +169,27 @@ def create_app(conninfo: str | None = None) -> FastAPI:
                     "conflict",
                     f"transfer {transfer_id} is {current['status']}; "
                     "only PENDING transfers can be cancelled",
+                )
+        return TransferOut.from_row(row)
+
+    @app.patch("/transfers/{transfer_id}/status", response_model=TransferOut)
+    def set_transfer_status(
+        body: StatusUpdate,
+        transfer_id: int = TransferId,
+        pool: ConnectionPool = Depends(get_pool),
+    ):
+        """Settle a PENDING transfer as PAID or FAILED (e.g. from a payment provider)."""
+        with pool.connection() as conn:
+            row = db.settle_pending_transfer(conn, transfer_id, body.status)
+            if row is None:
+                current = db.get_transfer(conn, transfer_id)
+                if current is None:
+                    raise ApiError(404, "not_found", f"transfer {transfer_id} not found")
+                raise ApiError(
+                    409,
+                    "conflict",
+                    f"transfer {transfer_id} is {current['status']}; "
+                    "only PENDING transfers can change status",
                 )
         return TransferOut.from_row(row)
 

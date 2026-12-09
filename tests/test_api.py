@@ -387,3 +387,48 @@ def test_page_assets_are_served(client, path, content_type):
 def test_the_page_does_not_hide_the_api_docs(client):
     assert client.get("/docs").status_code == 200
     assert client.get("/openapi.json").status_code == 200
+
+
+# ------------------------------------------------- PATCH /transfers/{id}/status
+
+
+@pytest.mark.parametrize("new_status", ["PAID", "FAILED"])
+def test_status_moves_pending_to_paid_or_failed(client, make, new_status):
+    cid, rid = make.customer_with_recipient()
+    tid = make.transfer(cid, rid)
+    r = client.patch(f"/transfers/{tid}/status", json={"status": new_status})
+    assert r.status_code == 200
+    assert r.json()["status"] == new_status
+    saved = make.conn.execute("SELECT status FROM transfers WHERE id = %s", (tid,)).fetchone()
+    assert saved["status"] == new_status
+
+
+@pytest.mark.parametrize("start", ["PAID", "FAILED", "CANCELLED"])
+def test_status_rejects_a_transfer_that_is_not_pending(client, make, start):
+    cid, rid = make.customer_with_recipient()
+    tid = make.transfer(cid, rid, status=start)
+    r = client.patch(f"/transfers/{tid}/status", json={"status": "PAID"})
+    assert r.status_code == 409
+    assert r.json()["error"] == "conflict"
+    assert start in r.json()["message"]
+
+
+def test_status_cannot_be_applied_twice(client, make):
+    cid, rid = make.customer_with_recipient()
+    tid = make.transfer(cid, rid)
+    assert client.patch(f"/transfers/{tid}/status", json={"status": "PAID"}).status_code == 200
+    assert client.patch(f"/transfers/{tid}/status", json={"status": "FAILED"}).status_code == 409
+
+
+def test_status_unknown_transfer_is_404(client):
+    r = client.patch("/transfers/999/status", json={"status": "PAID"})
+    assert r.status_code == 404
+
+
+@pytest.mark.parametrize("body", [{"status": "PENDING"}, {"status": "CANCELLED"}, {"status": "paid"}, {}, {"status": 1}])
+def test_status_rejects_bad_values(client, make, body):
+    cid, rid = make.customer_with_recipient()
+    tid = make.transfer(cid, rid)
+    r = client.patch(f"/transfers/{tid}/status", json=body)
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_request"

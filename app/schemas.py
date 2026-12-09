@@ -32,6 +32,12 @@ class TransferCreate(BaseModel):
         return validate_amount(value)
 
 
+class StatusUpdate(BaseModel):
+    """Body of PATCH /transfers/{id}/status. Only PAID and FAILED can be set."""
+
+    status: Literal["PAID", "FAILED"]
+
+
 class CustomerOut(BaseModel):
     id: int
     fullName: str
