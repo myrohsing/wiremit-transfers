@@ -63,6 +63,8 @@ def _describe(error: dict) -> str:
         return str(error["msg"]).removeprefix("Value error, ")
     if kind in ("int_type", "int_parsing", "int_from_float", "int_parsing_size"):
         return f"{field} must be a whole number"
+    if error["loc"][:1] == ("query",) and kind in ("greater_than_equal", "less_than_equal"):
+        return f"{field}: {error['msg'].lower()}"
     if kind in ("greater_than", "less_than_equal"):
         return f"{field} must be a whole number between 1 and {MAX_ID}"
     if kind == "literal_error":
@@ -197,8 +199,11 @@ def create_app(conninfo: str | None = None) -> FastAPI:
 
     @app.get("/customers/{customer_id}/transfers", response_model=list[TransferOut])
     def list_customer_transfers(
+        response: Response,
         customer_id: int = CustomerId,
         status: str | None = Query(None, description="PENDING, PAID, FAILED or CANCELLED"),
+        limit: int = Query(50, ge=1, le=200, description="Page size (1-200)"),
+        offset: int = Query(0, ge=0, description="How many transfers to skip"),
         pool: ConnectionPool = Depends(get_pool),
     ):
         wanted = None
@@ -213,7 +218,10 @@ def create_app(conninfo: str | None = None) -> FastAPI:
         with pool.connection() as conn:
             if not db.customer_exists(conn, customer_id):
                 raise ApiError(404, "not_found", f"customer {customer_id} not found")
-            rows = db.list_customer_transfers(conn, customer_id, wanted)
+            rows = db.list_customer_transfers(conn, customer_id, wanted, limit, offset)
+            response.headers["X-Total-Count"] = str(
+                db.count_customer_transfers(conn, customer_id, wanted)
+            )
         return [TransferOut.from_row(r) for r in rows]
 
     # ---- read-only lookups used by the demo page (no authentication yet) -----------

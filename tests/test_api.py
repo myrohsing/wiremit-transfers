@@ -525,3 +525,49 @@ def test_create_recipient_rejects_bad_input(client, make, body):
     r = client.post(f"/customers/{cid}/recipients", json=body)
     assert r.status_code == 400
     assert r.json()["error"] == "invalid_request"
+
+
+# -------------------------------------------------------------------- pagination
+
+
+def _five_transfers(make):
+    cid, rid = make.customer_with_recipient()
+    base = now() - timedelta(days=1)
+    ids = [make.transfer(cid, rid, created_at=base + timedelta(minutes=i)) for i in range(5)]
+    return cid, list(reversed(ids))  # newest first
+
+
+def test_transfers_are_paged_with_limit_and_offset(client, make):
+    cid, newest_first = _five_transfers(make)
+    page1 = client.get(f"/customers/{cid}/transfers?limit=2&offset=0")
+    page2 = client.get(f"/customers/{cid}/transfers?limit=2&offset=2")
+    page3 = client.get(f"/customers/{cid}/transfers?limit=2&offset=4")
+    assert [t["id"] for t in page1.json()] == newest_first[0:2]
+    assert [t["id"] for t in page2.json()] == newest_first[2:4]
+    assert [t["id"] for t in page3.json()] == newest_first[4:5]
+    assert page1.headers["x-total-count"] == "5"
+
+
+def test_total_count_respects_the_status_filter(client, make):
+    cid, rid = make.customer_with_recipient()
+    make.transfer(cid, rid, status="PAID")
+    make.transfer(cid, rid, status="PAID")
+    make.transfer(cid, rid, status="PENDING")
+    r = client.get(f"/customers/{cid}/transfers?status=paid&limit=1")
+    assert len(r.json()) == 1 and r.headers["x-total-count"] == "2"
+
+
+def test_default_page_size_is_50(client, make):
+    cid, rid = make.customer_with_recipient()
+    for _ in range(52):
+        make.transfer(cid, rid)
+    r = client.get(f"/customers/{cid}/transfers")
+    assert len(r.json()) == 50 and r.headers["x-total-count"] == "52"
+
+
+@pytest.mark.parametrize("query", ["limit=0", "limit=201", "limit=abc", "offset=-1", "offset=1.5"])
+def test_paging_rejects_bad_values(client, make, query):
+    cid = make.customer()
+    r = client.get(f"/customers/{cid}/transfers?{query}")
+    assert r.status_code == 400
+    assert r.json()["error"] == "invalid_request"

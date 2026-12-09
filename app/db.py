@@ -109,16 +109,38 @@ def settle_pending_transfer(
 
 
 def list_customer_transfers(
-    conn: psycopg.Connection, customer_id: int, status: str | None = None
+    conn: psycopg.Connection,
+    customer_id: int,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[Row]:
-    """A customer's transfers, newest first (id breaks ties), optionally by status."""
+    """A customer's transfers, newest first (id breaks ties), optionally by status.
+
+    ``limit`` / ``offset`` page through the list; ``limit=None`` returns everything.
+    """
     sql = f"SELECT {TRANSFER_COLUMNS} FROM transfers WHERE customer_id = %s"
     params: list[Any] = [customer_id]
     if status is not None:
         sql += " AND status = %s"
         params.append(status)
     sql += " ORDER BY created_at DESC, id DESC"
+    if limit is not None:
+        sql += " LIMIT %s OFFSET %s"
+        params += [limit, offset]
     return conn.execute(sql, params).fetchall()
+
+
+def count_customer_transfers(
+    conn: psycopg.Connection, customer_id: int, status: str | None = None
+) -> int:
+    """How many transfers match (ignoring paging); sent as the X-Total-Count header."""
+    sql = "SELECT count(*) AS n FROM transfers WHERE customer_id = %s"
+    params: list[Any] = [customer_id]
+    if status is not None:
+        sql += " AND status = %s"
+        params.append(status)
+    return conn.execute(sql, params).fetchone()["n"]
 
 
 def insert_customer(conn: psycopg.Connection, full_name: str, email: str) -> Row | None:
