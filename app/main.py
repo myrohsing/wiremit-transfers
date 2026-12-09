@@ -7,7 +7,7 @@ import pathlib
 from contextlib import asynccontextmanager
 
 import psycopg
-from fastapi import Depends, FastAPI, Path, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -131,13 +131,44 @@ def create_app(conninfo: str | None = None) -> FastAPI:
 
     @app.post("/transfers", response_model=TransferOut, status_code=201)
     def create_transfer(
-        body: TransferCreate, response: Response, pool: ConnectionPool = Depends(get_pool)
+        body: TransferCreate,
+        response: Response,
+        idempotency_key: str | None = Header(
+            None,
+            description="Optional. Repeat a request with the same key and you get the "
+            "original transfer back (200) instead of a second one.",
+        ),
+        pool: ConnectionPool = Depends(get_pool),
     ):
+        key = None
+        if idempotency_key is not None:
+            key = idempotency_key.strip()
+            if not 1 <= len(key) <= 255 or not key.isprintable():
+                raise ApiError(
+                    400,
+                    "invalid_request",
+                    "Idempotency-Key must be 1-255 printable characters",
+                )
         q = quote(body.amount)  # amount already validated; this adds fee and total
         with pool.connection() as conn:
             row = db.insert_transfer(
-                conn, body.customerId, body.recipientId, q.amount, q.fee, q.total
+                conn, body.customerId, body.recipientId, q.amount, q.fee, q.total, key
             )
+            if row is None and key is not None:
+                earlier = db.get_transfer_by_key(conn, body.customerId, key)
+                if earlier is not None:
+                    if (
+                        earlier["recipient_id"] != body.recipientId
+                        or earlier["amount"] != q.amount
+                    ):
+                        raise ApiError(
+                            409,
+                            "idempotency_conflict",
+                            "this Idempotency-Key was already used for a different request",
+                        )
+                    response.status_code = 200  # a replay: nothing new was created
+                    response.headers["Location"] = f"/transfers/{earlier['id']}"
+                    return TransferOut.from_row(earlier)
             if row is None:
                 if not db.customer_exists(conn, body.customerId):
                     raise ApiError(400, "invalid_request", f"customerId {body.customerId} does not exist")

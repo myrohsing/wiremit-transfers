@@ -571,3 +571,83 @@ def test_paging_rejects_bad_values(client, make, query):
     r = client.get(f"/customers/{cid}/transfers?{query}")
     assert r.status_code == 400
     assert r.json()["error"] == "invalid_request"
+
+
+# ------------------------------------------------------------------ idempotency
+
+
+def _count(make) -> int:
+    return make.conn.execute("SELECT count(*) AS n FROM transfers").fetchone()["n"]
+
+
+def test_same_idempotency_key_returns_the_original_transfer(client, make):
+    cid, rid = make.customer_with_recipient()
+    body = {"customerId": cid, "recipientId": rid, "amount": 100}
+    first = client.post("/transfers", json=body, headers={"Idempotency-Key": "abc-1"})
+    second = client.post("/transfers", json=body, headers={"Idempotency-Key": "abc-1"})
+    assert first.status_code == 201 and second.status_code == 200
+    assert second.json() == first.json()
+    assert second.headers["location"] == first.headers["location"]
+    assert _count(make) == 1
+
+
+def test_idempotency_key_reused_with_different_request_is_409(client, make):
+    cid, rid = make.customer_with_recipient()
+    h = {"Idempotency-Key": "k"}
+    assert client.post("/transfers", json={"customerId": cid, "recipientId": rid, "amount": 100}, headers=h).status_code == 201
+    r = client.post("/transfers", json={"customerId": cid, "recipientId": rid, "amount": 200}, headers=h)
+    assert r.status_code == 409 and r.json()["error"] == "idempotency_conflict"
+    assert _count(make) == 1
+
+
+def test_different_keys_and_no_key_create_separate_transfers(client, make):
+    cid, rid = make.customer_with_recipient()
+    body = {"customerId": cid, "recipientId": rid, "amount": 100}
+    client.post("/transfers", json=body, headers={"Idempotency-Key": "a"})
+    client.post("/transfers", json=body, headers={"Idempotency-Key": "b"})
+    client.post("/transfers", json=body)
+    client.post("/transfers", json=body)
+    assert _count(make) == 4
+
+
+def test_same_key_from_two_customers_is_independent(client, make):
+    c1, r1 = make.customer_with_recipient()
+    c2, r2 = make.customer_with_recipient()
+    h = {"Idempotency-Key": "shared"}
+    assert client.post("/transfers", json={"customerId": c1, "recipientId": r1, "amount": 50}, headers=h).status_code == 201
+    assert client.post("/transfers", json={"customerId": c2, "recipientId": r2, "amount": 50}, headers=h).status_code == 201
+
+
+def test_idempotency_key_does_not_hide_ownership_errors(client, make):
+    c1, _ = make.customer_with_recipient()
+    _, r2 = make.customer_with_recipient()
+    r = client.post(
+        "/transfers",
+        json={"customerId": c1, "recipientId": r2, "amount": 50},
+        headers={"Idempotency-Key": "x"},
+    )
+    assert r.status_code == 400 and _count(make) == 0
+
+
+@pytest.mark.parametrize("key", ["", "   ", "x" * 256])
+def test_bad_idempotency_key_is_400(client, make, key):
+    cid, rid = make.customer_with_recipient()
+    r = client.post(
+        "/transfers",
+        json={"customerId": cid, "recipientId": rid, "amount": 50},
+        headers={"Idempotency-Key": key},
+    )
+    assert r.status_code == 400 and r.json()["error"] == "invalid_request"
+
+
+def test_simultaneous_requests_with_one_key_create_one_transfer(client, make):
+    cid, rid = make.customer_with_recipient()
+    body = {"customerId": cid, "recipientId": rid, "amount": 100}
+
+    def send(_):
+        return client.post("/transfers", json=body, headers={"Idempotency-Key": "race"}).status_code
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        codes = list(pool.map(send, range(8)))
+    assert codes.count(201) == 1 and codes.count(200) == 7
+    assert _count(make) == 1

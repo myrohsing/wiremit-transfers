@@ -113,7 +113,7 @@ every push and pull request, then starts the Compose stack and calls the live AP
 | Endpoint | Behaviour |
 |---|---|
 | `GET /health` | `200 {"status":"ok"}`; `503` if the database cannot be reached |
-| `POST /transfers` | Body `customerId`, `recipientId`, `amount`. Validates, calculates fee and total, saves as `PENDING`, returns `201` with a `Location` header. `400` with a clear message for invalid input |
+| `POST /transfers` | Body `customerId`, `recipientId`, `amount`. Validates, calculates fee and total, saves as `PENDING`, returns `201` with a `Location` header. `400` with a clear message for invalid input. Optional `Idempotency-Key` header: repeating a request with the same key returns the original transfer (`200`) instead of creating another; reusing the key for a different request is `409`. |
 | `GET /transfers/{id}` | The transfer, or `404` |
 | `PATCH /transfers/{id}/cancel` | Cancels a `PENDING` transfer (`200`). `409` if it is not `PENDING`, `404` if unknown |
 | `PATCH /transfers/{id}/status` | Body `{"status": "PAID"}` or `"FAILED"`. Settles a `PENDING` transfer once (`200`). `409` if it is not `PENDING`, `404` if unknown, `400` for any other status |

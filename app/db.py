@@ -47,22 +47,39 @@ def insert_transfer(
     amount: Decimal,
     fee: Decimal,
     total: Decimal,
+    idempotency_key: str | None = None,
 ) -> Row | None:
     """Insert a PENDING transfer if the recipient belongs to the customer.
 
     One atomic statement: the ownership check and the insert cannot be separated
-    by a concurrent change. Returns None when no such (recipient, customer) pair
-    exists. The composite foreign key in schema.sql is the second line of defence.
+    by a concurrent change. Returns None when no row was inserted, which means
+    either no such (recipient, customer) pair exists, or this customer already used
+    ``idempotency_key`` (see get_transfer_by_key). The composite foreign key in
+    schema.sql is the second line of defence.
     """
     return conn.execute(
         f"""
-        INSERT INTO transfers (customer_id, recipient_id, amount, fee, total, status)
-        SELECT r.customer_id, r.id, %s::numeric, %s::numeric, %s::numeric, 'PENDING'
+        INSERT INTO transfers
+            (customer_id, recipient_id, amount, fee, total, status, idempotency_key)
+        SELECT r.customer_id, r.id, %s::numeric, %s::numeric, %s::numeric, 'PENDING', %s
         FROM recipients r
         WHERE r.id = %s AND r.customer_id = %s
+        ON CONFLICT (customer_id, idempotency_key) WHERE idempotency_key IS NOT NULL
+        DO NOTHING
         RETURNING {TRANSFER_COLUMNS}
         """,
-        (amount, fee, total, recipient_id, customer_id),
+        (amount, fee, total, idempotency_key, recipient_id, customer_id),
+    ).fetchone()
+
+
+def get_transfer_by_key(
+    conn: psycopg.Connection, customer_id: int, idempotency_key: str
+) -> Row | None:
+    """The transfer this customer already created with this Idempotency-Key, if any."""
+    return conn.execute(
+        f"SELECT {TRANSFER_COLUMNS} FROM transfers "
+        "WHERE customer_id = %s AND idempotency_key = %s",
+        (customer_id, idempotency_key),
     ).fetchone()
 
 
