@@ -31,7 +31,10 @@ Open <http://localhost:8000/> once the service is running. Pick a customer and o
 their saved recipients, type an amount, and the page shows the fee and total as you
 type, using the same rules as the server. **Send** creates a `PENDING` transfer through
 `POST /transfers`; the list on the right shows that customer's transfers, filters by
-status, and lets you cancel a pending one.
+status (20 at a time, with **Show more**), and lets you cancel a pending one or mark it
+paid or failed (this stands in for a payment provider's callback). Two drawers under the
+form add a new customer or a new recipient for the selected customer. Every send carries
+an `Idempotency-Key`, so a retry after a dropped connection cannot create a second transfer.
 
 The design is modelled on banknotes. The line pattern behind the amount is guilloche, the
 engraved work printed on currency, drawn in code (`app/static/guilloche.js`). It gets denser
