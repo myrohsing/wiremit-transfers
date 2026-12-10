@@ -70,6 +70,48 @@
           <p id="form-message" class="message" role="status" aria-live="polite"></p>
         </form>
 
+        <div class="drawers">
+          <details class="drawer" id="customer-drawer">
+            <summary>Add a customer</summary>
+            <form id="customer-form" class="mini" novalidate autocomplete="off">
+              <label class="field">
+                <span class="field-name">Full name</span>
+                <input id="new-customer-name" class="text-input" type="text" maxlength="200" required>
+              </label>
+              <label class="field">
+                <span class="field-name">Email</span>
+                <input id="new-customer-email" class="text-input" type="email" required>
+              </label>
+              <button class="ghost-button" type="submit">Add customer</button>
+              <p id="customer-message" class="message" role="status" aria-live="polite"></p>
+            </form>
+          </details>
+
+          <details class="drawer" id="recipient-drawer">
+            <summary>Add a recipient</summary>
+            <form id="recipient-form" class="mini" novalidate autocomplete="off">
+              <p id="recipient-for" class="drawer-note"></p>
+              <label class="field">
+                <span class="field-name">Full name</span>
+                <input id="new-recipient-name" class="text-input" type="text" maxlength="200" required>
+              </label>
+              <div class="pair">
+                <label class="field">
+                  <span class="field-name">Country code</span>
+                  <input id="new-recipient-country" class="text-input" type="text" maxlength="2"
+                         placeholder="ZW" autocapitalize="characters" spellcheck="false" required>
+                </label>
+                <label class="field">
+                  <span class="field-name">Phone (optional)</span>
+                  <input id="new-recipient-phone" class="text-input" type="tel" placeholder="+263 77 123 4567">
+                </label>
+              </div>
+              <button class="ghost-button" type="submit">Add recipient</button>
+              <p id="recipient-message" class="message" role="status" aria-live="polite"></p>
+            </form>
+          </details>
+        </div>
+
         <footer class="plate-foot">
           <span id="health" class="health" data-state="checking">Checking the database</span>
         </footer>
@@ -94,6 +136,10 @@
       <p id="ledger-message" class="ledger-message" role="status" aria-live="polite"></p>
       <ul id="transfers" class="rows"></ul>
       <p id="empty" class="empty" hidden></p>
+      <div class="pager" id="pager" hidden>
+        <p id="count" class="count" role="status" aria-live="polite"></p>
+        <button id="more" class="more" type="button">Show more</button>
+      </div>
     </section>
 
   </main>

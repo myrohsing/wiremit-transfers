@@ -55,7 +55,7 @@ async function api(path, options = {}) {
       headers: { "content-type": "application/json", ...(options.headers || {}) },
     });
     const data = await response.json().catch(() => null);
-    return { ok: response.ok, status: response.status, data };
+    return { ok: response.ok, status: response.status, data, headers: response.headers };
   } catch {
     return { ok: false, network: true, data: { message: "Can't reach the service. Check that it is running." } };
   }
@@ -63,12 +63,16 @@ async function api(path, options = {}) {
 
 /* ---------- state ---------- */
 
+const PAGE_SIZE = 20;
+
 const state = {
   customers: [],
   recipients: [],
   customerId: null,
   filter: "ALL",
   transfers: [],
+  total: 0, // how many transfers match the filter in all (the API's X-Total-Count)
+  sendKey: null, // Idempotency-Key for the transfer being sent; a retry reuses it
   busy: false,
   loadToken: 0, // ignore responses that arrive after the customer has changed again
 };
@@ -90,6 +94,19 @@ const ui = {
   rows: $("#transfers"),
   empty: $("#empty"),
   filters: [...document.querySelectorAll(".filters button")],
+  pager: $("#pager"),
+  count: $("#count"),
+  more: $("#more"),
+  customerForm: $("#customer-form"),
+  customerName: $("#new-customer-name"),
+  customerEmail: $("#new-customer-email"),
+  customerMessage: $("#customer-message"),
+  recipientForm: $("#recipient-form"),
+  recipientFor: $("#recipient-for"),
+  recipientName: $("#new-recipient-name"),
+  recipientCountry: $("#new-recipient-country"),
+  recipientPhone: $("#new-recipient-phone"),
+  recipientMessage: $("#recipient-message"),
 };
 
 /* ---------- the rosette ---------- */
@@ -214,6 +231,8 @@ async function loadCustomer(customerId) {
 
   const customer = state.customers.find((c) => c.id === customerId);
   ui.ledgerFor.textContent = customer ? `${customer.fullName}, ${customer.email}` : "";
+  ui.recipientFor.textContent = customer ? `For ${customer.fullName}` : "";
+  state.sendKey = null;
   setLedgerMessage("");
 
   const [recipients, transfers] = await Promise.all([
@@ -233,26 +252,46 @@ async function loadCustomer(customerId) {
   }
 }
 
-function fetchTransfers(customerId) {
-  const query = state.filter === "ALL" ? "" : `?status=${state.filter}`;
-  return api(`/customers/${customerId}/transfers${query}`);
+function fetchTransfers(customerId, offset = 0, limit = PAGE_SIZE) {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (state.filter !== "ALL") params.set("status", state.filter);
+  return api(`/customers/${customerId}/transfers?${params}`);
 }
 
+/** Reload the list, keeping as many rows on screen as were already loaded (the API allows 200). */
 async function reloadTransfers(freshId = null) {
   const token = state.loadToken;
-  const result = await fetchTransfers(state.customerId);
+  const keep = Math.min(200, Math.max(PAGE_SIZE, state.transfers.length));
+  const result = await fetchTransfers(state.customerId, 0, keep);
   if (token !== state.loadToken) return;
   applyTransfers(result, freshId);
+}
+
+async function showMore() {
+  const token = state.loadToken;
+  ui.more.disabled = true;
+  const result = await fetchTransfers(state.customerId, state.transfers.length);
+  ui.more.disabled = false;
+  if (token !== state.loadToken) return;
+  if (!result.ok) {
+    setLedgerMessage("error", result.data?.message || "Could not load more transfers.");
+    return;
+  }
+  state.transfers = state.transfers.concat(result.data);
+  state.total = Number(result.headers?.get("X-Total-Count") ?? state.transfers.length);
+  renderTransfers(null);
 }
 
 function applyTransfers(result, freshId = null) {
   if (!result.ok) {
     state.transfers = [];
+    state.total = 0;
     renderTransfers(freshId);
     setLedgerMessage("error", result.data?.message || "Could not load transfers.");
     return;
   }
   state.transfers = result.data;
+  state.total = Number(result.headers?.get("X-Total-Count") ?? result.data.length);
   renderTransfers(freshId);
 }
 
@@ -300,11 +339,23 @@ function renderTransfers(freshId) {
       el("div", "figure-total", `${money(Math.round(t.total * 100))} total`),
     );
     if (t.status === "PENDING") {
-      const cancel = el("button", "cancel", "Cancel transfer");
-      cancel.type = "button";
-      cancel.setAttribute("aria-label", `Cancel transfer ${t.id}`);
-      cancel.addEventListener("click", () => cancelTransfer(t.id, cancel));
-      figures.append(cancel);
+      const actions = el("div", "settle");
+      const buttons = [];
+      const make = (className, label, aria, onClick) => {
+        const b = el("button", className, label);
+        b.type = "button";
+        b.setAttribute("aria-label", `${aria} ${t.id}`);
+        b.addEventListener("click", () => onClick(b));
+        buttons.push(b);
+        return b;
+      };
+      const lock = () => buttons.forEach((b) => { b.disabled = true; });
+      actions.append(
+        make("pay", "Mark paid", "Mark as paid: transfer", (b) => { lock(); settleTransfer(t.id, "PAID"); }),
+        make("fail", "Mark failed", "Mark as failed: transfer", (b) => { lock(); settleTransfer(t.id, "FAILED"); }),
+        make("cancel", "Cancel transfer", "Cancel transfer", (b) => { lock(); cancelTransfer(t.id, b); }),
+      );
+      figures.append(actions);
     }
 
     row.append(seal, who, figures);
@@ -317,6 +368,10 @@ function renderTransfers(freshId) {
   ui.empty.textContent = items.length > 0 ? "" : filtered
     ? `No ${STATUS_LABELS[state.filter].toLowerCase()} transfers for this customer.`
     : "No transfers yet. Send the first one from the left.";
+
+  ui.pager.hidden = items.length === 0;
+  ui.count.textContent = `Showing ${items.length} of ${Math.max(state.total, items.length)}`;
+  ui.more.hidden = items.length >= state.total;
 }
 
 /* ---------- actions ---------- */
@@ -328,8 +383,12 @@ async function createTransfer(event) {
   refreshSendButton();
   setFormMessage("", "");
 
+  // One key per attempt: if the connection drops and the person presses Send again, the server
+  // recognises the repeat and returns the first transfer instead of creating a second one.
+  state.sendKey ??= newKey();
   const result = await api("/transfers", {
     method: "POST",
+    headers: { "Idempotency-Key": state.sendKey },
     body: JSON.stringify({
       customerId: state.customerId,
       recipientId: Number(ui.recipient.value),
@@ -344,6 +403,7 @@ async function createTransfer(event) {
     setFormMessage("error", result.data?.message || "The transfer could not be created.");
     return;
   }
+  state.sendKey = null;
   const t = result.data;
   setFormMessage("ok", `Transfer ${t.id} is pending. Total to pay: ${money(Math.round(t.total * 100))}.`);
   ripple();
@@ -362,6 +422,80 @@ async function cancelTransfer(id, button) {
   await reloadTransfers(result.ok ? id : null); // refresh either way: a conflict means the list was stale
 }
 
+function newKey() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  return `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function settleTransfer(id, status) {
+  const result = await api(`/transfers/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) });
+  if (result.ok) {
+    setLedgerMessage("ok", `Transfer ${id} marked ${STATUS_LABELS[status].toLowerCase()}.`);
+  } else {
+    setLedgerMessage("error", result.data?.message || `Transfer ${id} could not be updated.`);
+  }
+  await reloadTransfers(result.ok ? id : null);
+}
+
+function setDrawerMessage(node, kind, text) {
+  node.dataset.kind = kind;
+  node.textContent = text;
+}
+
+async function addCustomer(event) {
+  event.preventDefault();
+  const button = ui.customerForm.querySelector("button");
+  button.disabled = true;
+  setDrawerMessage(ui.customerMessage, "", "");
+  const result = await api("/customers", {
+    method: "POST",
+    body: JSON.stringify({ fullName: ui.customerName.value, email: ui.customerEmail.value }),
+  });
+  button.disabled = false;
+  if (!result.ok) {
+    setDrawerMessage(ui.customerMessage, "error", result.data?.message || "The customer could not be added.");
+    return;
+  }
+  const created = result.data;
+  state.customers.push(created);
+  state.customerId = created.id;
+  fillCustomers();
+  ui.customerForm.reset();
+  setDrawerMessage(ui.customerMessage, "ok", `${created.fullName} added. Now add a recipient for them.`);
+  state.sendKey = null;
+  await loadCustomer(created.id);
+  $("#recipient-drawer").open = true;
+  ui.recipientName.focus();
+}
+
+async function addRecipient(event) {
+  event.preventDefault();
+  if (!state.customerId) return;
+  const button = ui.recipientForm.querySelector("button");
+  button.disabled = true;
+  setDrawerMessage(ui.recipientMessage, "", "");
+  const result = await api(`/customers/${state.customerId}/recipients`, {
+    method: "POST",
+    body: JSON.stringify({
+      fullName: ui.recipientName.value,
+      countryCode: ui.recipientCountry.value,
+      phone: ui.recipientPhone.value.trim() || null,
+    }),
+  });
+  button.disabled = false;
+  if (!result.ok) {
+    setDrawerMessage(ui.recipientMessage, "error", result.data?.message || "The recipient could not be added.");
+    return;
+  }
+  const created = result.data;
+  ui.recipientForm.reset();
+  setDrawerMessage(ui.recipientMessage, "ok", `${created.fullName} added. You can send to them now.`);
+  setFormMessage("", "");
+  await loadCustomer(state.customerId);
+  ui.recipient.value = String(created.id);
+  refreshSendButton();
+}
+
 function setFilter(status, reload = true) {
   state.filter = status;
   ui.filters.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.status === status)));
@@ -370,9 +504,12 @@ function setFilter(status, reload = true) {
 
 /* ---------- wiring ---------- */
 
-ui.amount.addEventListener("input", updateQuote);
+ui.amount.addEventListener("input", () => { state.sendKey = null; updateQuote(); });
 ui.form.addEventListener("submit", createTransfer);
-ui.recipient.addEventListener("change", refreshSendButton);
+ui.recipient.addEventListener("change", () => { state.sendKey = null; refreshSendButton(); });
+ui.customerForm.addEventListener("submit", addCustomer);
+ui.recipientForm.addEventListener("submit", addRecipient);
+ui.more.addEventListener("click", showMore);
 ui.customer.addEventListener("change", () => {
   setFormMessage("", "");
   loadCustomer(Number(ui.customer.value));

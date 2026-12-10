@@ -263,6 +263,49 @@ select option { color: var(--ink); background: var(--paper); }
 .message[data-kind="error"] { color: var(--alert-on-plate); }
 .message[data-kind="ok"] { color: var(--paper); }
 
+/* ---------- add a customer / add a recipient (on the plate) ---------- */
+
+.drawers { margin-top: 1.5rem; max-width: 40rem; border-top: 1px solid var(--plate-line); }
+.drawer { border-bottom: 1px solid var(--plate-line); }
+.drawer summary {
+  padding: 0.8rem 0;
+  color: var(--gold-bright);
+  font-weight: 600;
+  cursor: pointer;
+  list-style-position: outside;
+}
+.drawer summary:hover { color: var(--paper); }
+.mini { display: flex; flex-direction: column; gap: 1rem; padding: 0.25rem 0 1.25rem; }
+.mini .pair { display: grid; grid-template-columns: 1fr 1.6fr; gap: 1.25rem; }
+.drawer-note { margin: 0; color: var(--plate-soft); font-size: 0.9rem; }
+.text-input {
+  width: 100%;
+  padding: 0.4rem 0 0.5rem;
+  border: 0;
+  border-bottom: 1px solid var(--plate-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--paper);
+  font: inherit;
+  font-size: 1.05rem;
+}
+.text-input::placeholder { color: var(--plate-soft); opacity: 0.55; }
+.text-input:hover, .text-input:focus { border-bottom-color: var(--gold); outline: none; }
+.text-input:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.ghost-button {
+  align-self: flex-start;
+  padding: 0.6rem 1.2rem;
+  border: 1px solid var(--gold);
+  border-radius: 2px;
+  background: none;
+  color: var(--gold-bright);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.ghost-button:hover:not(:disabled) { background: var(--gold); color: var(--plate); }
+.ghost-button:disabled { opacity: 0.45; cursor: progress; }
+
 .plate-foot { font-size: 0.85rem; color: var(--plate-soft); }
 .health::before {
   content: "";
@@ -347,7 +390,39 @@ select option { color: var(--ink); background: var(--paper); }
 .cancel:hover:not(:disabled) { color: #7d160f; }
 .cancel:disabled { opacity: 0.5; cursor: progress; }
 
+.settle { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.2rem 0.9rem; }
+.settle button {
+  margin-top: 0.2rem;
+  padding: 0.2rem 0;
+  border: 0;
+  background: none;
+  font-size: 0.875rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.settle .pay { color: var(--ink); font-weight: 650; }
+.settle .fail { color: var(--ochre-text); }
+.settle button:hover:not(:disabled) { color: var(--ink-soft); }
+.settle button:disabled { opacity: 0.5; cursor: progress; }
+
 .empty { margin: 2rem 0; max-width: 24rem; color: var(--ink-soft); }
+
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; margin: 1.25rem 0 0; }
+.pager[hidden] { display: none; }
+.count { margin: 0; color: var(--ink-soft); font-size: 0.9rem; }
+.more {
+  padding: 0.55rem 1.1rem;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.more:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+.more:disabled { opacity: 0.5; cursor: progress; }
 
 /* ---------- smaller screens ---------- */
 
