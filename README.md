@@ -198,19 +198,30 @@ Dockerfile, docker-compose.yml, .env.example, .github/workflows/ci.yml   (Task 4
 
 Not built:
 - **No mobile app.** The web page works at phone width, but there is no Flutter or native app.
+- **No login or accounts.** Any caller can read any customer's data, and the web page lists every
+  customer. Real use needs authentication and an ownership check on every endpoint.
+- **Mark paid / Mark failed are manual stand-ins.** Anyone who can reach
+  `PATCH /transfers/{id}/status` can settle a transfer. A real system would accept that only from an
+  authenticated payment provider, and keep a history of every status change.
 - **The web page has no automated tests.** I checked it by hand in a real browser (quote maths
-  against the server's fee rules, validation messages, create, cancel, filters, a customer with no
-  recipients, phone width). The files it depends on are covered by API tests, but a browser test
-  (for example Playwright) would be the next addition.
-- **No endpoints to create customers or recipients**, or to mark a transfer `PAID` / `FAILED`.
-  Customers and recipients come from `sample_data.sql`; payment status changes would
-  come from a payment-provider callback, which is outside this brief.
+  against the server's fee rules, validation messages, create, cancel, settle, add customer and
+  recipient, filters, Show more, phone width). The files it depends on are covered by API tests,
+  but a browser test (for example Playwright) would be the next addition.
+- **Country codes are only checked for shape** (two capital letters), not against the list of
+  real ISO country codes.
+- **No schema migrations.** `schema.sql` is loaded once on first start. Adding the idempotency
+  column meant an existing database had to be recreated (`docker compose down -v`) or altered by hand.
+- **Offset paging can shift** if new transfers arrive while someone is paging through a list, and
+  idempotency keys are kept forever.
 
 Next, in rough priority order:
-1. **Idempotency key on `POST /transfers`**, so a retried request cannot create a duplicate transfer.
-2. **Authentication**, so a caller can only act on their own customer's data.
-3. **Pagination** on `GET /customers/{id}/transfers` (it currently returns everything).
+1. **Authentication**, so a caller can only act on their own customer's data.
+2. **Payment-provider integration:** accept status changes only from a verified provider callback
+   (signed webhook), instead of the open `PATCH /transfers/{id}/status`.
+3. **A status-history / audit table** recording every change to a transfer, with who or what made it.
 4. **Schema migrations** (e.g. Alembic) instead of loading `schema.sql` once on first start.
-5. A **status-history / audit table** for transfer state changes.
-6. Structured logging, request ids and metrics; rate limiting.
-7. Move the fee rate and amount limits into configuration.
+5. **Keyset paging** ("after this id") instead of offset paging, and **expiry of old idempotency keys**.
+6. **Validate country codes** against ISO 3166.
+7. **Browser tests** (Playwright) for the web page.
+8. **Structured logging, request ids and metrics; rate limiting.**
+9. **Move the fee rate and amount limits into configuration.**
