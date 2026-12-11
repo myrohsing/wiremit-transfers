@@ -198,6 +198,8 @@ Dockerfile, docker-compose.yml, .env.example, .github/workflows/ci.yml   (Task 4
 
 Not built:
 - **No mobile app.** The web page works at phone width, but there is no Flutter or native app.
+- **USD only.** The service has no other currencies and no conversion. The fee rule, the USD 10 to
+  1,000 limits and every amount column assume US dollars.
 - **No login or accounts.** Any caller can read any customer's data, and the web page lists every
   customer. Real use needs authentication and an ownership check on every endpoint.
 - **Mark paid / Mark failed are manual stand-ins.** Anyone who can reach
@@ -225,3 +227,15 @@ Next, in rough priority order:
 7. **Browser tests** (Playwright) for the web page.
 8. **Structured logging, request ids and metrics; rate limiting.**
 9. **Move the fee rate and amount limits into configuration.**
+10. **Multiple currencies and conversion.** Let a customer send in one currency and the recipient
+    receive another. This needs:
+    - a `currencies` table with each currency's decimal places (ISO 4217; for example JPY has none),
+      so rounding stays exact;
+    - exchange rates from a provider, stored with a timestamp, and a short-lived locked quote so the
+      rate a customer sees is the rate they get;
+    - the rate, the converted amount and the rate's timestamp saved on every transfer, so a past
+      transfer can always be explained;
+    - fee and amount limits defined per currency (or converted from USD), instead of the fixed
+      USD 2.00 minimum and USD 10 to 1,000 range;
+    - `Decimal` / `NUMERIC` end to end for the conversion, never floats, and a clear rule for who
+      bears the rounding and the margin.
